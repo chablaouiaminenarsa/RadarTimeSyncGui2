@@ -252,6 +252,11 @@ namespace RadarTimeSync.GUI
 
         private async Task SyncTimeAsync(RadarClient client)
         {
+            // ── Step 0: Set mode to Idle ──
+            LogInfo("Setting radar mode → modeIdle…");
+            await client.SetSystemModeAsync("modeIdle");
+            LogOk("Radar mode set to modeIdle.");
+
             // ── Step 1: NTP Toggle ──
             LogInfo("Setting time source → NONE (manual)…");
             await client.SetTimeSourceNoneAsync();
@@ -291,6 +296,11 @@ namespace RadarTimeSync.GUI
             LogInfo("Running self-test on radar…");
             await client.RequestSelfTestAsync();
             LogOk("Self-test completed successfully.");
+
+            // ── Step 3: Set mode to Active ──
+            LogInfo("Setting radar mode → modeActive…");
+            await client.SetSystemModeAsync("modeActive");
+            LogOk("Radar mode set to modeActive.");
         }
 
         private async void OnRebootClick(object? sender, EventArgs e)

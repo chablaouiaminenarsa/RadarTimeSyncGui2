@@ -219,6 +219,34 @@ namespace RadarTimeSync.GUI
             return modeEl.Value.Trim();
         }
 
+        public async Task SetSystemModeAsync(string mode)
+        {
+            string xml = $@"<?xml version=""1.0"" encoding=""UTF-8""?>
+<SOAP-ENV:Envelope xmlns:SOAP-ENV=""http://schemas.xmlsoap.org/soap/envelope/""
+    xmlns:SOAP-ENC=""http://schemas.xmlsoap.org/soap/encoding/""
+    xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance""
+    xmlns:xsd=""http://www.w3.org/2001/XMLSchema""
+    xmlns:xs=""http://www.robot.de/SmartCamera/xs.xsd""
+    xmlns:SC1=""http://www.robot.de/SmartCamera"">
+    <SOAP-ENV:Body SOAP-ENV:encodingStyle=""http://schemas.xmlsoap.org/soap/encoding/"" id=""_0"">
+        <SC1:setSystemMode>
+            <sid>{_sid}</sid>
+            <mode xsi:type=""SC1:systemModeType"">{mode}</mode>
+        </SC1:setSystemMode>
+    </SOAP-ENV:Body>
+</SOAP-ENV:Envelope>";
+
+            string response = await SendSoapAsync(xml);
+            var xdoc = XDocument.Parse(response);
+
+            var fault = xdoc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Fault");
+            if (fault != null)
+            {
+                string fs = fault.Descendants().FirstOrDefault(e => e.Name.LocalName == "faultstring")?.Value?.Trim() ?? "Unknown fault";
+                throw new InvalidOperationException($"setSystemMode failed: {fs}");
+            }
+        }
+
         // ── Self Test ────────────────────────────────────────────────────────
 
         public async Task RequestSelfTestAsync()
