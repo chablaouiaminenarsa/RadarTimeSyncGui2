@@ -10,9 +10,11 @@ namespace RadarTimeSync.GUI
         private TextBox  _txtPassword   = null!;
         private TextBox  _txtGateway    = null!;
         private TextBox  _txtNtp        = null!;
-        private TextBox  _txtServer     = null!;
+        private TextBox  _txtMask       = null!;
+
         private Button   _btnGetTime    = null!;
         private Button   _btnSync       = null!;
+        private Button   _btnGetMode    = null!;
         private Button   _btnReboot     = null!;
         private RichTextBox _log        = null!;
         private Label    _lblRadarTime  = null!;
@@ -83,12 +85,12 @@ namespace RadarTimeSync.GUI
             var settingsPanel = MakePanel(10, settingsTop, 370, 250, BgPanel);
             AddSectionLabel(settingsPanel, "CONNECTION SETTINGS", 12, 10);
 
-            _txtRadarIp  = AddLabeledInput(settingsPanel, "Radar IP",   "192.168.1.100", 10, 36,  160);
+            _txtRadarIp  = AddLabeledInput(settingsPanel, "Radar IP",   "", 10, 36,  160);
             _txtPort     = AddLabeledInput(settingsPanel, "Port",       "9090",          200, 36, 140);
-            _txtPassword = AddLabeledInput(settingsPanel, "Password",   "11111",         10, 86,  340, password: true);
-            _txtGateway  = AddLabeledInput(settingsPanel, "Gateway",    "192.168.1.1",   10, 136, 160);
-            _txtNtp      = AddLabeledInput(settingsPanel, "NTP Server", "192.168.1.1",   200, 136, 140);
-            _txtServer   = AddLabeledInput(settingsPanel, "Rec. Server","192.168.1.1",   10, 186, 340);
+            _txtPassword = AddLabeledInput(settingsPanel, "Password",   "",         10, 86,  340, password: true);
+            _txtGateway  = AddLabeledInput(settingsPanel, "Gateway",    "",   10, 136, 160);
+            _txtNtp      = AddLabeledInput(settingsPanel, "NTP Server", "",   200, 136, 140);
+            _txtMask     = AddLabeledInput(settingsPanel, "Subnet Mask","", 10, 186, 340);
             Controls.Add(settingsPanel);
 
             // ── Time display panel ──
@@ -129,16 +131,19 @@ namespace RadarTimeSync.GUI
 
             // ── Action buttons ──
             int btnTop = settingsTop + 260;
-            _btnGetTime = MakeActionButton("⟳  GET RADAR TIME",   10,  btnTop, 240, 50, Accent,    AccentDim);
-            _btnSync    = MakeActionButton("⇄  SYNC NTP",        260,  btnTop, 240, 50, Accent,    AccentDim);
-            _btnReboot  = MakeActionButton("⚠  REBOOT RADAR",    510,  btnTop, 250, 50, DangerColor, DangerDim);
+            _btnGetTime = MakeActionButton("⟳  GET RADAR TIME",   10,  btnTop, 185, 50, Accent,    AccentDim);
+            _btnSync    = MakeActionButton("⇄  SYNC NTP",        200,  btnTop, 185, 50, Accent,    AccentDim);
+            _btnGetMode = MakeActionButton("◉  GET MODE",        390,  btnTop, 185, 50, Accent,    AccentDim);
+            _btnReboot  = MakeActionButton("⚠  REBOOT RADAR",    580,  btnTop, 180, 50, DangerColor, DangerDim);
 
             _btnGetTime.Click += async (s, e) => await RunOperationAsync(GetTimeAsync,  "Getting radar time…");
             _btnSync.Click    += async (s, e) => await RunOperationAsync(SyncTimeAsync, "Syncing NTP…");
+            _btnGetMode.Click += async (s, e) => await RunOperationAsync(GetModeAsync,  "Getting system mode…");
             _btnReboot.Click  += OnRebootClick;
 
             Controls.Add(_btnGetTime);
             Controls.Add(_btnSync);
+            Controls.Add(_btnGetMode);
             Controls.Add(_btnReboot);
 
             // ── Log panel ──
@@ -211,8 +216,12 @@ namespace RadarTimeSync.GUI
 
         private async Task GetTimeAsync(RadarClient client)
         {
-            LogInfo("Requesting radar system time…");
+            LogInfo("Requesting radar system time and network config…");
             var radarTime  = await client.GetRadarTimeAsync();
+            var config     = await client.GetNetworkConfigAsync();
+            
+            UpdateNetworkFields(config.Netmask, config.Gateway, config.Ntp);
+            
             var localTime  = DateTime.Now;
             var diff       = (localTime - radarTime).Duration();
 
@@ -233,8 +242,17 @@ namespace RadarTimeSync.GUI
             }
         }
 
+        private async Task GetModeAsync(RadarClient client)
+        {
+            LogInfo("Requesting radar system mode…");
+            string mode = await client.GetSystemModeAsync();
+            LogOk($"Radar mode: {mode}");
+            SetStatus($"Mode: {mode}", Accent);
+        }
+
         private async Task SyncTimeAsync(RadarClient client)
         {
+            // ── Step 1: NTP Toggle ──
             LogInfo("Setting time source → NONE (manual)…");
             await client.SetTimeSourceNoneAsync();
             LogOk("Time source set to NONE.");
@@ -268,6 +286,11 @@ namespace RadarTimeSync.GUI
                 LogWarn("Times still differ > 5 minutes after NTP toggle.");
                 SetStatus("Sync may have failed — consider rebooting.", DangerColor);
             }
+
+            // ── Step 2: Autotest ──
+            LogInfo("Running self-test on radar…");
+            await client.RequestSelfTestAsync();
+            LogOk("Self-test completed successfully.");
         }
 
         private async void OnRebootClick(object? sender, EventArgs e)
@@ -324,6 +347,14 @@ namespace RadarTimeSync.GUI
             _lblRadarTime.ForeColor = dt.HasValue ? Accent : TextDim;
         }
 
+        private void UpdateNetworkFields(string mask, string gateway, string ntp)
+        {
+            if (_txtGateway.InvokeRequired) { _txtGateway.Invoke(() => UpdateNetworkFields(mask, gateway, ntp)); return; }
+            _txtMask.Text    = mask;
+            _txtGateway.Text = gateway;
+            _txtNtp.Text     = ntp;
+        }
+
         private void SetButtonsEnabled(bool enabled)
         {
             if (_btnGetTime.InvokeRequired)
@@ -333,6 +364,7 @@ namespace RadarTimeSync.GUI
             }
             _btnGetTime.Enabled = enabled;
             _btnSync.Enabled    = enabled;
+            _btnGetMode.Enabled = enabled;
             _btnReboot.Enabled  = enabled;
         }
 
@@ -361,8 +393,7 @@ namespace RadarTimeSync.GUI
                 Port:           port,
                 Password:       _txtPassword.Text,
                 GatewayAddress: _txtGateway.Text.Trim(),
-                NtpAddress:     _txtNtp.Text.Trim(),
-                ServerAddress:  _txtServer.Text.Trim()
+                NtpAddress:     _txtNtp.Text.Trim()
             ));
         }
 

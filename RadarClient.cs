@@ -16,7 +16,6 @@ namespace RadarTimeSync.GUI
         private readonly string _radarIp;
         private readonly string _gatewayIp;
         private readonly string _ntpIp;
-        private readonly string _serverIp;
         private string _sid = "";
 
         public RadarClient(RadarSettings settings)
@@ -28,7 +27,6 @@ namespace RadarTimeSync.GUI
             _radarIp    = settings.RadarAddress;
             _gatewayIp  = settings.GatewayAddress;
             _ntpIp      = settings.NtpAddress;
-            _serverIp   = settings.ServerAddress;
         }
 
         // ── Session ──────────────────────────────────────────────────────────
@@ -113,12 +111,53 @@ namespace RadarTimeSync.GUI
             return radarTime;
         }
 
+        // ── System Parameters ────────────────────────────────────────────────
+
+        public async Task<(string Netmask, string Gateway, string Ntp, string RecordAddress)> GetNetworkConfigAsync()
+        {
+            string xml = $@"<?xml version=""1.0"" encoding=""UTF-8""?>
+<SOAP-ENV:Envelope xmlns:SOAP-ENV=""http://schemas.xmlsoap.org/soap/envelope/""
+    xmlns:SOAP-ENC=""http://schemas.xmlsoap.org/soap/encoding/""
+    xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance""
+    xmlns:xsd=""http://www.w3.org/2001/XMLSchema""
+    xmlns:xs=""http://www.robot.de/SmartCamera/xs.xsd""
+    xmlns:SC1=""http://www.robot.de/SmartCamera"">
+    <SOAP-ENV:Body SOAP-ENV:encodingStyle=""http://schemas.xmlsoap.org/soap/encoding/"" id=""_0"">
+        <SC1:getSystemParameter>
+            <sid>{_sid}</sid>
+        </SC1:getSystemParameter>
+    </SOAP-ENV:Body>
+</SOAP-ENV:Envelope>";
+
+            string response = await SendSoapAsync(xml);
+            var xdoc = XDocument.Parse(response);
+            
+            var networkEl = xdoc.Descendants().FirstOrDefault(e => e.Name.LocalName == "network")
+                            ?? throw new InvalidOperationException("Could not find <network> in getSystemParameterResponse.");
+            
+            string netmask       = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "netmask")?.Value.Trim()       ?? "255.255.255.0";
+            string gateway       = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "gateway")?.Value.Trim()       ?? _gatewayIp;
+            string ntp           = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "ntp")?.Value.Trim()           ?? _ntpIp;
+            string recordAddress = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "recordAddress")?.Value.Trim() ?? "";
+
+            return (netmask, gateway, ntp, recordAddress);
+        }
+
         // ── Set Time Source ──────────────────────────────────────────────────
 
-        public Task SetTimeSourceNoneAsync() => SendSoapAsync(BuildSetSystemParamXml("timeSourceNone"));
-        public Task SetTimeSourceNtpAsync()  => SendSoapAsync(BuildSetSystemParamXml("timeSourceNTP"));
+        public async Task SetTimeSourceNoneAsync()
+        {
+            var config = await GetNetworkConfigAsync();
+            await SendSoapAsync(BuildSetSystemParamXml("timeSourceNone", config.Netmask, config.Gateway, config.Ntp, config.RecordAddress));
+        }
 
-        private string BuildSetSystemParamXml(string source) => $@"<?xml version=""1.0"" encoding=""UTF-8""?>
+        public async Task SetTimeSourceNtpAsync()
+        {
+            var config = await GetNetworkConfigAsync();
+            await SendSoapAsync(BuildSetSystemParamXml("timeSourceNTP", config.Netmask, config.Gateway, config.Ntp, config.RecordAddress));
+        }
+
+        private string BuildSetSystemParamXml(string source, string netmask, string gateway, string ntp, string recordAddress) => $@"<?xml version=""1.0"" encoding=""UTF-8""?>
 <SOAP-ENV:Envelope xmlns:SOAP-ENV=""http://schemas.xmlsoap.org/soap/envelope/""
     xmlns:SOAP-ENC=""http://schemas.xmlsoap.org/soap/encoding/""
     xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance""
@@ -144,15 +183,70 @@ namespace RadarTimeSync.GUI
             </locale>
             <network xsi:type=""SC1:networkType"">
                 <address xsi:type=""SC1:ipv4Type"">{_radarIp}</address>
-                <netmask xsi:type=""SC1:ipv4Type"">255.255.255.0</netmask>
-                <gateway xsi:type=""SC1:ipv4Type"">{_gatewayIp}</gateway>
-                <ntp xsi:type=""SC1:ipv4Type"">{_ntpIp}</ntp>
-                <recordAddress xsi:type=""SC1:ipv4Type"">{_serverIp}</recordAddress>
+                <netmask xsi:type=""SC1:ipv4Type"">{netmask}</netmask>
+                <gateway xsi:type=""SC1:ipv4Type"">{gateway}</gateway>
+                <ntp xsi:type=""SC1:ipv4Type"">{ntp}</ntp>
+                <recordAddress xsi:type=""SC1:ipv4Type"">{recordAddress}</recordAddress>
                 <recordPort>1600</recordPort>
             </network>
         </SC1:setSystemParameter>
     </SOAP-ENV:Body>
 </SOAP-ENV:Envelope>";
+
+        // ── System Mode ──────────────────────────────────────────────────────
+
+        public async Task<string> GetSystemModeAsync()
+        {
+            string xml = $@"<?xml version=""1.0"" encoding=""UTF-8""?>
+<SOAP-ENV:Envelope xmlns:SOAP-ENV=""http://schemas.xmlsoap.org/soap/envelope/""
+    xmlns:SOAP-ENC=""http://schemas.xmlsoap.org/soap/encoding/""
+    xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance""
+    xmlns:xsd=""http://www.w3.org/2001/XMLSchema""
+    xmlns:xs=""http://www.robot.de/SmartCamera/xs.xsd""
+    xmlns:SC1=""http://www.robot.de/SmartCamera"">
+    <SOAP-ENV:Body SOAP-ENV:encodingStyle=""http://schemas.xmlsoap.org/soap/encoding/"" id=""_0"">
+        <SC1:getSystemMode>
+            <sid>{_sid}</sid>
+        </SC1:getSystemMode>
+    </SOAP-ENV:Body>
+</SOAP-ENV:Envelope>";
+
+            string response = await SendSoapAsync(xml);
+            var xdoc = XDocument.Parse(response);
+
+            var modeEl = xdoc.Descendants().FirstOrDefault(e => e.Name.LocalName == "mode")
+                         ?? throw new InvalidOperationException("Could not find <mode> in getSystemModeResponse.");
+            return modeEl.Value.Trim();
+        }
+
+        // ── Self Test ────────────────────────────────────────────────────────
+
+        public async Task RequestSelfTestAsync()
+        {
+            string xml = $@"<?xml version=""1.0"" encoding=""UTF-8""?>
+<SOAP-ENV:Envelope xmlns:SOAP-ENV=""http://schemas.xmlsoap.org/soap/envelope/""
+    xmlns:SOAP-ENC=""http://schemas.xmlsoap.org/soap/encoding/""
+    xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance""
+    xmlns:xsd=""http://www.w3.org/2001/XMLSchema""
+    xmlns:xs=""http://www.robot.de/SmartCamera/xs.xsd""
+    xmlns:SC1=""http://www.robot.de/SmartCamera"">
+    <SOAP-ENV:Body SOAP-ENV:encodingStyle=""http://schemas.xmlsoap.org/soap/encoding/"" id=""_0"">
+        <SC1:requestSelfTest>
+            <sid>{_sid}</sid>
+        </SC1:requestSelfTest>
+    </SOAP-ENV:Body>
+</SOAP-ENV:Envelope>";
+
+            string response = await SendSoapAsync(xml);
+            var xdoc = XDocument.Parse(response);
+
+            var fault = xdoc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Fault");
+            if (fault != null)
+            {
+                string fs = fault.Descendants().FirstOrDefault(e => e.Name.LocalName == "faultstring")?.Value?.Trim() ?? "Unknown fault";
+                throw new InvalidOperationException($"requestSelfTest failed: {fs}");
+            }
+        }
 
         // ── Reboot ───────────────────────────────────────────────────────────
 
@@ -202,7 +296,6 @@ namespace RadarTimeSync.GUI
         int    Port,
         string Password,
         string GatewayAddress,
-        string NtpAddress,
-        string ServerAddress
+        string NtpAddress
     );
 }
