@@ -14,19 +14,15 @@ namespace RadarTimeSync.GUI
         private readonly string _soapAction;
         private readonly string _password;
         private readonly string _radarIp;
-        private readonly string _gatewayIp;
-        private readonly string _ntpIp;
         private string _sid = "";
 
         public RadarClient(RadarSettings settings)
         {
             _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            _radarUrl   = $"http://{settings.RadarAddress}:{settings.Port}/soap";
+            _radarUrl = $"http://{settings.RadarAddress}:{settings.Port}/soap";
             _soapAction = "http://www.robot.de/SmartCamera";
-            _password   = settings.Password;
-            _radarIp    = settings.RadarAddress;
-            _gatewayIp  = settings.GatewayAddress;
-            _ntpIp      = settings.NtpAddress;
+            _password = settings.Password;
+            _radarIp = settings.RadarAddress;
         }
 
         // ── Session ──────────────────────────────────────────────────────────
@@ -113,7 +109,7 @@ namespace RadarTimeSync.GUI
 
         // ── System Parameters ────────────────────────────────────────────────
 
-        public async Task<(string Netmask, string Gateway, string Ntp, string RecordAddress)> GetNetworkConfigAsync()
+        public async Task<(string Netmask, string Gateway, string Ntp, string RecordAddress, string RecordPort)> GetNetworkConfigAsync()
         {
             string xml = $@"<?xml version=""1.0"" encoding=""UTF-8""?>
 <SOAP-ENV:Envelope xmlns:SOAP-ENV=""http://schemas.xmlsoap.org/soap/envelope/""
@@ -131,16 +127,22 @@ namespace RadarTimeSync.GUI
 
             string response = await SendSoapAsync(xml);
             var xdoc = XDocument.Parse(response);
-            
+
             var networkEl = xdoc.Descendants().FirstOrDefault(e => e.Name.LocalName == "network")
                             ?? throw new InvalidOperationException("Could not find <network> in getSystemParameterResponse.");
-            
-            string netmask       = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "netmask")?.Value.Trim()       ?? "255.255.255.0";
-            string gateway       = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "gateway")?.Value.Trim()       ?? _gatewayIp;
-            string ntp           = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "ntp")?.Value.Trim()           ?? _ntpIp;
-            string recordAddress = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "recordAddress")?.Value.Trim() ?? "";
 
-            return (netmask, gateway, ntp, recordAddress);
+            string netmask       = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "netmask")?.Value.Trim()
+                                  ?? throw new InvalidOperationException("<netmask> missing from getSystemParameterResponse.");
+            string gateway       = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "gateway")?.Value.Trim()
+                                  ?? throw new InvalidOperationException("<gateway> missing from getSystemParameterResponse.");
+            string ntp           = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "ntp")?.Value.Trim()
+                                  ?? throw new InvalidOperationException("<ntp> missing from getSystemParameterResponse.");
+            string recordAddress = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "recordAddress")?.Value.Trim()
+                                  ?? throw new InvalidOperationException("<recordAddress> missing from getSystemParameterResponse.");
+            string recordPort    = networkEl.Elements().FirstOrDefault(e => e.Name.LocalName == "recordPort")?.Value.Trim()
+                                  ?? throw new InvalidOperationException("<recordPort> missing from getSystemParameterResponse.");
+
+            return (netmask, gateway, ntp, recordAddress, recordPort);
         }
 
         // ── Set Time Source ──────────────────────────────────────────────────
@@ -148,16 +150,16 @@ namespace RadarTimeSync.GUI
         public async Task SetTimeSourceNoneAsync()
         {
             var config = await GetNetworkConfigAsync();
-            await SendSoapAsync(BuildSetSystemParamXml("timeSourceNone", config.Netmask, config.Gateway, config.Ntp, config.RecordAddress));
+            await SendSoapAsync(BuildSetSystemParamXml("timeSourceNone", config.Netmask, config.Gateway, config.Ntp, config.RecordAddress, config.RecordPort));
         }
 
         public async Task SetTimeSourceNtpAsync()
         {
             var config = await GetNetworkConfigAsync();
-            await SendSoapAsync(BuildSetSystemParamXml("timeSourceNTP", config.Netmask, config.Gateway, config.Ntp, config.RecordAddress));
+            await SendSoapAsync(BuildSetSystemParamXml("timeSourceNTP", config.Netmask, config.Gateway, config.Ntp, config.RecordAddress, config.RecordPort));
         }
 
-        private string BuildSetSystemParamXml(string source, string netmask, string gateway, string ntp, string recordAddress) => $@"<?xml version=""1.0"" encoding=""UTF-8""?>
+        private string BuildSetSystemParamXml(string source, string netmask, string gateway, string ntp, string recordAddress, string recordPort) => $@"<?xml version=""1.0"" encoding=""UTF-8""?>
 <SOAP-ENV:Envelope xmlns:SOAP-ENV=""http://schemas.xmlsoap.org/soap/envelope/""
     xmlns:SOAP-ENC=""http://schemas.xmlsoap.org/soap/encoding/""
     xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance""
@@ -187,7 +189,7 @@ namespace RadarTimeSync.GUI
                 <gateway xsi:type=""SC1:ipv4Type"">{gateway}</gateway>
                 <ntp xsi:type=""SC1:ipv4Type"">{ntp}</ntp>
                 <recordAddress xsi:type=""SC1:ipv4Type"">{recordAddress}</recordAddress>
-                <recordPort>1600</recordPort>
+                <recordPort>{recordPort}</recordPort>
             </network>
         </SC1:setSystemParameter>
     </SOAP-ENV:Body>
@@ -303,7 +305,7 @@ namespace RadarTimeSync.GUI
 
             using var response = await _http.SendAsync(request);
             string content = await response.Content.ReadAsStringAsync();
-            
+
             // If the response contains a SOAP Fault, we should let it through for parsing,
             // even if the HTTP status code is a 500 error.
             if (!response.IsSuccessStatusCode && !content.Contains("SOAP-ENV:Fault"))
@@ -321,9 +323,7 @@ namespace RadarTimeSync.GUI
     /// </summary>
     public record RadarSettings(
         string RadarAddress,
-        int    Port,
-        string Password,
-        string GatewayAddress,
-        string NtpAddress
+        int Port,
+        string Password
     );
 }
