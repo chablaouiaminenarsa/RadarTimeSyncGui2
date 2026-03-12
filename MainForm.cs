@@ -132,9 +132,9 @@ namespace RadarTimeSync.GUI
             _btnGetMode = MakeActionButton("◉  GET MODE", 390, btnTop, 185, 50, Accent, AccentDim);
             _btnReboot = MakeActionButton("⚠  REBOOT RADAR", 580, btnTop, 180, 50, DangerColor, DangerDim);
 
-            _btnGetTime.Click += async (s, e) => await RunOperationAsync(GetTimeAsync, "Getting radar time…");
-            _btnSync.Click += async (s, e) => await RunOperationAsync(SyncTimeAsync, "Syncing NTP…");
-            _btnGetMode.Click += async (s, e) => await RunOperationAsync(GetModeAsync, "Getting system mode…");
+            _btnGetTime.Click += async (s, e) => await RunOperationAsync(GetTimeAsync, "Getting radar time…", "get-time");
+            _btnSync.Click += async (s, e) => await RunOperationAsync(SyncTimeAsync, "Syncing NTP…", "sync-ntp");
+            _btnGetMode.Click += async (s, e) => await RunOperationAsync(GetModeAsync, "Getting system mode…", "get-mode");
             _btnReboot.Click += OnRebootClick;
 
             Controls.Add(_btnGetTime);
@@ -187,12 +187,17 @@ namespace RadarTimeSync.GUI
 
         // ── Operations ───────────────────────────────────────────────────────
 
-        private async Task RunOperationAsync(Func<RadarClient, Task> op, string statusMsg)
+        private async Task RunOperationAsync(Func<RadarClient, Task> op, string statusMsg, string commandName)
         {
             SetButtonsEnabled(false);
             SetStatus(statusMsg, TextDim);
             try
             {
+                if (int.TryParse(_txtPort.Text.Trim(), out int port))
+                {
+                    Logger.SessionHeader(commandName, _txtRadarIp.Text.Trim(), port);
+                }
+
                 using var client = CreateClient();
                 LogInfo("Opening session…");
                 await client.OpenSessionAsync();
@@ -230,7 +235,7 @@ namespace RadarTimeSync.GUI
             }
             else
             {
-                LogWarn($"Times differ by {diff:hh\\:mm\\:ss} — consider running SYNC NTP.");
+                LogWarn($"Times differ by {diff:hh\\:mm\\:ss} — consider running sync-ntp.");
                 SetStatus("Time drift detected!", DangerColor);
             }
         }
@@ -291,7 +296,7 @@ namespace RadarTimeSync.GUI
             }
             else
             {
-                LogWarn("Times still differ > 5 minutes after NTP toggle.");
+                LogWarn("Times still differ > 5 minutes after NTP toggle — consider rebooting.");
                 SetStatus("Sync may have failed — consider rebooting.", DangerColor);
             }
         }
@@ -314,15 +319,15 @@ namespace RadarTimeSync.GUI
                 LogOk("Reboot command sent. Radar will restart.");
                 UpdateRadarTimeLabel(null);
                 SetStatus("Reboot command sent.", DangerColor);
-            }, "Rebooting radar…");
+            }, "Rebooting radar…", "reboot");
         }
 
         // ── Logging helpers ──────────────────────────────────────────────────
 
-        private void LogInfo(string msg) => AppendLog($"[INFO]  {msg}", TextMain);
-        private void LogOk(string msg) => AppendLog($"[OK]    {msg}", Accent);
-        private void LogWarn(string msg) => AppendLog($"[WARN]  {msg}", Color.FromArgb(240, 190, 60));
-        private void LogError(string msg) => AppendLog($"[ERROR] {msg}", DangerColor);
+        private void LogInfo(string msg) { AppendLog($"[INFO ]  {msg}", TextMain); Logger.Info(msg); }
+        private void LogOk(string msg) { AppendLog($"[OK   ]  {msg}", Accent); Logger.Ok(msg); }
+        private void LogWarn(string msg) { AppendLog($"[WARN ]  {msg}", Color.FromArgb(240, 190, 60)); Logger.Warn(msg); }
+        private void LogError(string msg) { AppendLog($"[ERROR]  {msg}", DangerColor); Logger.Error(msg); }
 
         private void AppendLog(string line, Color color)
         {
